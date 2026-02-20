@@ -192,7 +192,7 @@ void setup() {
 	homeSpan.enableOTA();
 	homeSpan.setSketchVersion(VERSION);
 
-	homeSpan.begin(Category::GarageDoorOpeners, "Garage Door");
+	homeSpan.begin(Category::GarageDoorOpeners, "HomeSpan Garage Door Controller");
 
 	new SpanAccessory();
 		new DEV_Identify(ACC_NAME, MANU, SN, ID, VERSION, BLINKS);
