@@ -4,3 +4,8 @@
 .vscode/launch.json
 .vscode/ipch
 .DS_Store
+**/.DS_Store
+
+# Local secrets
+include/secrets.h
+secrets.ini

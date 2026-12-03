@@ -1,148 +1,88 @@
-# HomeSpan Garage Door Controller
+# HomeSpan Garage Door
 
-An ESP32-based HomeKit garage door opener controller built with the [HomeSpan](https://github.com/HomeSpan/HomeSpan) library. Connects a Wemos D1 Mini32 to a garage door relay and two magnetic contact sensors, exposing the door as a native HomeKit accessory controllable from the Home app, Siri, and automations.
+ESP32-C6 HomeKit garage door opener firmware built with HomeSpan and PlatformIO.
 
-## Features
+## Overview
 
-- Open and close the garage door from HomeKit
-- Real-time door state: open, closed, opening, closing, or stopped
-- Obstruction detection — flags the door as stopped if it doesn't reach a sensor within 20 seconds
-- External movement detection — syncs HomeKit state when the door is operated by a wall button or remote
-- Over-the-Air (OTA) firmware updates over WiFi
-- Supports four hardware unit variants (`bw0030`–`bw0033`) via swappable config headers
+- HomeKit control via HomeSpan (`GarageDoorOpener` service: current/target door state, obstruction)
+- Relay "presses" the opener's wall button (momentary pulse)
+- Closed and open position contacts, debounced. Doors moved by a remote or the wall button are tracked too.
+- Obstruction alert when the door doesn't respond, stops partway, or reverses while closing
+- Password-protected web dashboard (door status, open/close, timing settings, HomeKit pairing reset, factory reset)
+- Captive-portal Wi-Fi setup (also sets the dashboard password and HomeKit setup code)
+- OTA firmware updates (ESP OTA)
 
 ## Hardware
 
-| Component | Description |
-|---|---|
-| MCU | Wemos D1 Mini32 (ESP32, 240 MHz) |
-| Relay | Dry-contact relay wired in parallel with the wall button |
-| Open sensor | Magnetic reed switch at the fully-open position |
-| Closed sensor | Magnetic reed switch at the fully-closed position |
+Board: **ESP32-C6 Super Mini** (4 MB flash, native USB). Pins are set in `include/config.h`:
 
-### Pin Assignments
+| Function | GPIO | Notes |
+|---|---|---|
+| Door relay | 20 | `RELAY_ACTIVE_HIGH` = 1; set 0 for an active-low relay module |
+| Closed contact | 18 | Closes to GND when the door is fully closed (internal pull-up) |
+| Open contact | 19 | Closes to GND when the door is fully open. Set `OPEN_SENSOR_PIN` to -1 if not fitted |
+| Status LED | 8 | On-board WS2812 RGB pixel (HomeSpan status) |
+| Control button | 9 | On-board BOOT button (HomeSpan control button) |
 
-| Unit | Control | Status LED | Trigger | Open Sensor | Closed Sensor | Trigger Logic |
-|---|---|---|---|---|---|---|
-| bw0030 | 23 | 2 | 26 | 18 | 19 | Active LOW |
-| bw0031 | 23 | 2 | 26 | 18 | 19 | Active LOW |
-| bw0032 | 23 | 2 | 26 | 18 | 19 | Active HIGH |
-| bw0033 | 9 | 10 | 8 | 6 | 7 | Active LOW |
+Wire the relay's normally-open contacts across the opener's wall-button terminals. Reed switches or dry relay contacts both work for the position inputs.
 
-**Contact sensors** are wired to GPIO with `INPUT_PULLUP`; the sensor reads `true` (active) when the pin is pulled LOW (closed circuit).
+GPIO8 and GPIO9 are strapping pins. Don't hold the BOOT button while powering up unless you want download mode.
 
-## Software Dependencies
+## First-time setup
 
-| Dependency | Version |
-|---|---|
-| [HomeSpan](https://github.com/HomeSpan/HomeSpan) | ^2.1.7 |
-| PlatformIO / Espressif32 | 55.03.37 |
-| Arduino framework | — |
+1. Install PlatformIO in VS Code and open this folder.
+2. Create the gitignored secrets files from the templates and set your passwords:
+   ```sh
+   cp include/secrets.example.h include/secrets.h   # AP_PASSWORD, DASHBOARD_PASSWORD, OTA_PASSWORD
+   cp secrets.example.ini secrets.ini               # OTA upload password (must match OTA_PASSWORD)
+   ```
+   The build stops with an error until `include/secrets.h` exists.
+3. Flash over USB: `pio run -t upload`, then `pio device monitor`.
+4. Later updates over the network: set `upload_port` in the `[env:ota]` section of `platformio.ini` to `garage-<mac>.local` (printed on the serial log) or the IP, then `pio run -e ota -t upload`.
 
-## Project Structure
+## Door logic
 
-```
-.
-├── platformio.ini          # PlatformIO build & upload configuration
-├── src/
-│   ├── main.cpp            # Application logic — DEV_Identify and DEV_GarageDoor services
-│   ├── bw0030.h            # Unit bw0030 pin/pairing config
-│   ├── bw0031.h            # Unit bw0031 pin/pairing config
-│   ├── bw0032.h            # Unit bw0032 pin/pairing config (inverted trigger)
-│   └── bw0033.h            # Unit bw0033 pin/pairing config (alternate pins)
-├── include/                # Project-level headers (see include/README)
-├── lib/                    # Local libraries (see lib/README)
-└── test/                   # Unit tests (see test/README)
-```
+- A request from HomeKit, the dashboard or serial presses the relay once. Presses are at least 1.5 s apart (`MIN_PRESS_GAP_MS`).
+- A request made while the door is moving is queued and carried out when the door stops. The firmware never sends a press mid-travel, because what a press does then (stop or reverse) depends on the opener.
+- **Open**: complete when the open contact closes. With no open contact, the door counts as open once the travel time has passed after it leaves the closed contact.
+- **Close**: complete when the closed contact closes.
+- **Obstruction** is reported (and the door state corrected) when:
+  - the door doesn't leave its start contact within 5 s of a press (`START_TIMEOUT_MS`),
+  - it hasn't arrived after 1.5 × the travel time, or
+  - it returns to fully open while closing (safety reversal).
+  It clears on the next move or when the door reaches a resting position.
+- Movement started by a remote or the wall button is picked up from the contacts. Without an open contact, closing from open is only seen when the door reaches closed.
 
-## Building and Flashing
+Travel time (default 15 s) and relay press length (default 500 ms) are set on the dashboard and stored in NVS.
 
-### Prerequisites
+Serial commands (HomeSpan): `s` status, `r` toggle sensor reporting, `o` open, `c` close.
 
-- [PlatformIO](https://platformio.org/) (VS Code extension or CLI)
-- ESP32 target on the same WiFi network as your development machine (for OTA)
+## Web interface
 
-### Select the target unit
+### Wi-Fi setup (captive portal)
+The device never starts setup by itself, even with no Wi-Fi saved. It starts its own access point, **`Garage-Setup`** (password: `AP_PASSWORD`), only when:
+- you pick **Launch Access Point** with the control button: hold BOOT about 3 s until the status LED changes (command mode), press it briefly to step to mode 3 (three blinks), then hold it about 3 s to select,
+- you press **Change Wi-Fi network** on the dashboard, or
+- you type `A` on the serial console.
 
-In `src/main.cpp`, line 2, change the `#include` to match the unit you are building:
+With no Wi-Fi saved you can also type `W` on the serial console to enter credentials there.
 
-```cpp
-#include "bw0030.h"   // or bw0031.h / bw0032.h / bw0033.h
-```
+Join it from a phone and the setup page pops up (or browse to `http://192.168.4.1/`). Choose a network, enter its password, and optionally set the dashboard **admin password** (8+ characters) and the **HomeKit setup code** (default `466-37-726`). The device saves and restarts. It restarts anyway after 5 minutes without a save. The door can't be controlled while the portal is up.
 
-### First flash (USB)
+### Dashboard
+Browse to `http://garage-<mac>.local:8080/` or `http://<device-ip>:8080/` and log in as `admin`. It refreshes every 2 seconds and shows:
+- door state, target, open/closed contact states, last event and relay press count, with **Open** / **Close** buttons
+- door timing (travel time and relay press length)
+- Wi-Fi, IP, uptime, free memory, firmware version
+- HomeKit pairing status with **Reset HomeKit pairing**
+- **Factory reset**: erases Wi-Fi, HomeKit pairing and setup code and the admin password, but keeps the door timing. The device gets a new HomeKit ID.
 
-Connect the ESP32 via USB and run:
+Endpoints (all require basic auth):
+- `GET /` dashboard, `GET /api/status` JSON status
+- `POST /api/door?target=open|close`
+- `POST /api/settings?travel=<s>&pulse=<ms>`
+- `POST /api/wifi-setup`, `POST /api/homekit-unpair`, `POST /api/factory-reset`
 
-```bash
-pio run --target upload
-```
+## Notes
 
-> Remove or comment out `upload_protocol`, `upload_port`, and `upload_flags` in `platformio.ini` to revert to serial upload.
-
-### Subsequent flashes (OTA)
-
-Once the device is running and on the network, upload over WiFi:
-
-```bash
-pio run --target upload
-```
-
-The default OTA target IP is `192.168.100.66` with password `homespan-ota` (see `platformio.ini`).
-
-## HomeKit Pairing
-
-After first boot, pair the accessory in the Home app:
-
-1. Open the **Home** app → tap **+** → **Add Accessory**
-2. Choose **More options** if the device is not auto-discovered
-3. Enter the 8-digit pairing code for the unit:
-
-| Unit | Pairing Code |
-|---|---|
-| bw0030 | `14040030` |
-| bw0031 | `14040031` |
-| bw0032 | `14040032` |
-| bw0033 | `14040033` |
-
-The Control Pin (GPIO 23 on most units) can also be held during boot to enter HomeSpan's command mode for re-pairing or WiFi reconfiguration.
-
-## State Machine
-
-The `DEV_GarageDoor::loop()` method runs on every HomeSpan poll cycle and maintains door state:
-
-```
-HomeKit command
-      │
-      ▼
-  trigger()  ──── 250 ms pulse on TRIGGER_PIN
-      │
-      ▼
-current = opening (2) or closing (3)
-      │
-      ├─ sensor reached within 20 s ──► current = open (0) or closed (1)
-      │
-      └─ timeout (20 s, no sensor) ───► current = stopped (4), obstruction = true
-```
-
-External movement (wall button / remote) is detected when sensors change without a HomeKit command having been issued; the target and current states are updated accordingly to stay in sync.
-
-## Serial Debugging
-
-Connect at **115200 baud**. The firmware logs state transitions at LOG1 level:
-
-```
-Configuring Garage Door Opener
-Opening Garage Door
-door is open
-Closing Garage Door
-door is closed
-Door is stopped        ← obstruction detected
-returned to closed     ← recovered from stopped state
-```
-
-Increase HomeSpan's log level in `setup()` with `homeSpan.setLogLevel(1)` if log output is not visible.
-
-## License
-
-This project is personal/private firmware by Billy Willis. No license is granted for redistribution.
+- The dashboard uses HTTP basic auth over plain HTTP, so keep it on a trusted LAN. Anyone with the admin password can open the door.
