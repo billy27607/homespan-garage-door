@@ -60,14 +60,15 @@ Serial commands (HomeSpan): `s` status, `r` toggle sensor reporting, `o` open, `
 ## Web interface
 
 ### Wi-Fi setup (captive portal)
-The device never starts setup by itself, even with no Wi-Fi saved. It starts its own access point, **`Garage-Setup`** (password: `AP_PASSWORD`), only when:
-- you pick **Launch Access Point** with the control button: hold BOOT about 3 s until the status LED changes (command mode), press it briefly to step to mode 3 (three blinks), then hold it about 3 s to select,
+The device starts its own access point, **`Garage-Setup`** (password: `AP_PASSWORD`), when:
+- it boots with no Wi-Fi saved (first use, or after a factory reset),
+- you pick **Launch Access Point** with the control button: hold BOOT about 3 s until the status LED changes (command mode), press it briefly to step to mode 3 (three blinks), then hold it about 3 s and let go to select. The LED flashes rapidly for a few seconds while it scans, then turns solid blue when the network is up,
 - you press **Change Wi-Fi network** on the dashboard, or
 - you type `A` on the serial console.
 
 With no Wi-Fi saved you can also type `W` on the serial console to enter credentials there.
 
-Join it from a phone and the setup page pops up (or browse to `http://192.168.4.1/`). Choose a network, enter its password, and optionally set the dashboard **admin password** (8+ characters) and the **HomeKit setup code** (default `466-37-726`). The device saves and restarts. It restarts anyway after 5 minutes without a save. The door can't be controlled while the portal is up.
+Join it from a phone and the setup page pops up (or browse to `http://192.168.4.1/`). Choose a network, enter its password, and optionally set the dashboard **admin password** (8+ characters) and the **HomeKit setup code** (default `466-37-726`). The device saves and restarts. If Wi-Fi was already saved, it restarts anyway after 5 minutes without a save; otherwise setup stays up until it is used. The door can't be controlled while the portal is up.
 
 ### Dashboard
 Browse to `http://garage-<mac>.local:8080/` or `http://<device-ip>:8080/` and log in as `admin`. It refreshes every 2 seconds and shows:

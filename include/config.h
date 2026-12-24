@@ -19,7 +19,8 @@
 // Join this network from a phone to configure Wi-Fi (password: AP_PASSWORD in secrets.h).
 #define AP_SSID "Garage-Setup"
 
-// Captive portal gives up and reboots after this long without a save.
+// Captive portal gives up and reboots after this long without a save. Only applies
+// when Wi-Fi is already saved; otherwise it stays up until it is used.
 #define AP_TIMEOUT_MS (5UL * 60UL * 1000UL)
 
 // ---- Dashboard --------------------------------------------------------------

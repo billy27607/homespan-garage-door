@@ -30,6 +30,9 @@ bool deviceSetSettings(int travelSec, int pulseMs, String &msg);
 // because the door's control loop doesn't run while it is up.
 void deviceSafeStop();
 
+// Turns the status LED solid blue: the setup network is up and can be joined.
+void deviceShowPortalReady();
+
 // Erases all NVS (Wi-Fi, HomeKit pairing and setup code, dashboard password)
 // except the door settings, then restarts.
 void deviceFactoryReset();
