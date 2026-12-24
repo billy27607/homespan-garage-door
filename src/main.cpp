@@ -514,6 +514,35 @@ void deviceFactoryReset()
 
 //////////////////////////////////
 
+// The status LED, with a way to take it over from HomeSpan. HomeSpan flashes it
+// rapidly once "Launch Access Point" is selected and only its built-in setup
+// portal changes that, so ours has to show for itself that it is ready.
+struct StatusLight : Blinkable
+{
+    Pixel pixel{STATUS_PIXEL_PIN};
+    volatile bool portalReady = false;
+
+    void on() override
+    {
+        if (!portalReady)
+            pixel.set(Pixel::HSV(0, 100, 100)); // red, HomeSpan's default
+    }
+    void off() override
+    {
+        if (!portalReady)
+            pixel.off();
+    }
+    int getPin() override { return pixel.getPin(); }
+};
+static StatusLight *statusLight = nullptr;
+
+void deviceShowPortalReady()
+{
+    statusLight->portalReady = true;
+    delay(20); // let a blink that is already under way finish
+    statusLight->pixel.set(Pixel::HSV(240, 100, 100));
+}
+
 void setup()
 {
     // Release the relay as early as possible after reset.
@@ -521,7 +550,8 @@ void setup()
     digitalWrite(RELAY_PIN, RELAY_ACTIVE_HIGH ? LOW : HIGH);
 
     Serial.begin(115200);
-    homeSpan.setStatusPixel(STATUS_PIXEL_PIN); // on-board RGB LED
+    statusLight = new StatusLight();
+    homeSpan.setStatusDevice(statusLight); // on-board RGB LED
     homeSpan.setControlPin(CONTROL_PIN);
 #ifdef OTA_PASSWORD
     homeSpan.enableOTA(OTA_PASSWORD); // from secrets.h; survives factory reset

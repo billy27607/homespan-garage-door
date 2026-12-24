@@ -145,11 +145,29 @@ static void pollSerialInPortal(String &line)
 	}
 }
 
+// True if HomeSpan has a Wi-Fi network stored (its own NVS entry, SSID first).
+static bool wifiSaved()
+{
+	Preferences prefs;
+	if (!prefs.begin("WIFI", true))
+		return false;
+	uint8_t data[256] = {0};
+	size_t len = prefs.getBytesLength("WIFIDATA");
+	if (len && len <= sizeof(data))
+		prefs.getBytes("WIFIDATA", data, sizeof(data));
+	prefs.end();
+	return data[0] != 0;
+}
+
 // HomeSpan calls this (blocking) when the 'A' command runs: on first boot with
 // the control button (command mode 3), from the dashboard, or from serial.
-// It never starts by itself, even with no Wi-Fi. It never returns: it reboots when done.
+// It also starts at boot when no Wi-Fi is saved. It never returns: it reboots when done.
 static void runCaptivePortal()
 {
+	// With no Wi-Fi saved, a restart would only bring the portal straight back,
+	// so it stays up until it is used.
+	const bool canTimeOut = wifiSaved();
+
 	// The door's control loop (sensors, relay timing) is stalled while
 	// the portal is up, so make sure the relay is released.
 	deviceSafeStop();
@@ -181,7 +199,12 @@ static void runCaptivePortal()
 	WiFi.scanDelete();
 
 	WiFi.mode(WIFI_AP);
-	WiFi.softAP(AP_SSID, AP_PASSWORD);
+	if (!WiFi.softAP(AP_SSID, AP_PASSWORD))
+	{
+		LOG0("*** Couldn't start the setup network. Restarting...\n\n");
+		delay(200);
+		ESP.restart();
+	}
 	delay(200);
 	IPAddress apIP = WiFi.softAPIP();
 	String portalURL = "http://" + apIP.toString() + "/";
@@ -297,13 +320,14 @@ static void runCaptivePortal()
 		server.send(302, "text/plain", ""); });
 
 	server.begin();
+	deviceShowPortalReady();
 	LOG0("*** Setup portal at %s\n", portalURL.c_str());
 
 	LOG0("*** Serial commands still work here ('?' for help; 'A', '@o' and '@c' are disabled)\n");
 
 	uint32_t start = millis();
 	String serialLine;
-	while (!saved && millis() - start < AP_TIMEOUT_MS)
+	while (!saved && !(canTimeOut && millis() - start >= AP_TIMEOUT_MS))
 	{
 		dns.processNextRequest();
 		server.handleClient();
@@ -460,7 +484,7 @@ $('unpairBtn').onclick=async()=>{
   refresh();
 };
 $('resetBtn').onclick=async()=>{
-  if(!confirm('Factory reset? This erases Wi-Fi, HomeKit pairing and setup code and the admin password (the door timing is kept). The device restarts with no Wi-Fi: start setup with the control button (command mode 3), or use the serial console.'))return;
+  if(!confirm('Factory reset? This erases Wi-Fi, HomeKit pairing and setup code and the admin password (the door timing is kept). The device restarts and opens the setup network.'))return;
   try{await post('/api/factory-reset');}catch(e){}
   $('resetMsg').textContent='Resetting. Join "%AP_SSID%" from your phone to set it up again, and delete the garage door from the Home app.';
   $('resetMsg').className='msg warn';
@@ -639,6 +663,7 @@ void webPortalInit()
 	}
 
 	homeSpan.setApFunction(runCaptivePortal);
+	homeSpan.enableAutoStartAP(); // run it at boot when no Wi-Fi is saved
 	// Called from the network event task: only set a flag here.
 	homeSpan.setConnectionCallback([](int)
 								   { wifiUp = true; });
